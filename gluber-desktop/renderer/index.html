@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Gluber</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="titlebar">
+      <span id="app-name">Gluber</span>
+      <div id="titlebar-controls">
+        <button id="pin-btn" title="Keep on top" class="icon-btn active">📌</button>
+        <button id="settings-btn" title="Settings" class="icon-btn">⚙</button>
+        <button id="minimize-btn" title="Minimize" class="icon-btn">–</button>
+        <button id="close-btn" title="Close" class="icon-btn">×</button>
+      </div>
+    </div>
+
+    <div id="update-banner" class="hidden">
+      <span id="update-banner-text"></span>
+      <button id="update-restart-btn" class="hidden">Restart now</button>
+    </div>
+
+    <div id="settings-panel" class="hidden">
+      <div class="settings-label">Anthropic API key (for summaries)</div>
+      <input id="api-key-input" type="password" placeholder="sk-ant-..." />
+      <button id="save-key-btn" class="primary-btn small">Save</button>
+      <div class="settings-hint">Stored locally in your user data folder. Get a key at console.anthropic.com</div>
+    </div>
+
+    <div id="view-list" class="view">
+      <button id="record-btn" class="primary-btn">🎙 Record <span class="hotkey-hint">Ctrl+Shift+R</span></button>
+      <input id="search-input" type="text" placeholder="Search notes…" />
+      <div id="notes-list"></div>
+    </div>
+
+    <div id="view-recording" class="view hidden">
+      <div id="rec-indicator">
+        <div id="rec-dot"></div>
+        <span id="rec-timer">0:00</span>
+      </div>
+      <div id="rec-transcript" class="transcript-box">Listening…</div>
+      <button id="stop-btn" class="stop-btn">■ Stop & save</button>
+    </div>
+
+    <div id="view-detail" class="view hidden">
+      <div id="detail-meta"></div>
+      <div id="detail-title-row">
+        <input id="detail-title-input" class="title-input hidden" />
+        <div id="detail-title"></div>
+        <button id="edit-title-btn" class="icon-btn" title="Rename">✎</button>
+      </div>
+      <div id="detail-status"></div>
+      <div id="detail-bullets"></div>
+      <div id="detail-actions"></div>
+      <div id="detail-toolbar">
+        <button id="copy-btn" class="secondary-btn">⧉ Copy</button>
+        <button id="export-btn" class="secondary-btn">⬇ Export .md</button>
+      </div>
+      <div class="section-label">Transcript</div>
+      <div id="detail-transcript" class="transcript-box"></div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
