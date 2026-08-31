@@ -113,6 +113,7 @@ body {
 }
 .secondary-btn:hover { background: #1E212B; border-color: #3A3F4C; }
 .secondary-btn.copied { color: #5EEAD4; border-color: #5EEAD4; }
+.secondary-btn.full-width { width: 100%; padding: 9px; font-size: 12.5px; }
 
 #detail-toolbar {
   display: flex;

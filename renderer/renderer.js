@@ -25,8 +25,18 @@ const els = {
   viewDetail: document.getElementById('view-detail'),
 
   recordBtn: document.getElementById('record-btn'),
+  recordCallBtn: document.getElementById('record-call-btn'),
   notesList: document.getElementById('notes-list'),
   searchInput: document.getElementById('search-input'),
+
+  viewCallRecording: document.getElementById('view-call-recording'),
+  viewProcessing: document.getElementById('view-processing'),
+  callRecTimer: document.getElementById('call-rec-timer'),
+  stopCallBtn: document.getElementById('stop-call-btn'),
+  processingStatus: document.getElementById('processing-status'),
+
+  apiKeyInput: document.getElementById('api-key-input'),
+  assemblyaiKeyInput: document.getElementById('assemblyai-key-input'),
 
   recTimer: document.getElementById('rec-timer'),
   recTranscript: document.getElementById('rec-transcript'),
@@ -58,6 +68,8 @@ function showView(name) {
   els.viewList.classList.toggle('hidden', name !== 'list');
   els.viewRecording.classList.toggle('hidden', name !== 'recording');
   els.viewDetail.classList.toggle('hidden', name !== 'detail');
+  els.viewCallRecording.classList.toggle('hidden', name !== 'call-recording');
+  els.viewProcessing.classList.toggle('hidden', name !== 'processing');
 }
 
 async function loadNotes() {
@@ -240,6 +252,138 @@ async function stopRecording() {
   }
 }
 
+// ---------- Full call recording (mic + system audio, speaker-labeled) ----------
+let callMediaRecorder = null;
+let callChunks = [];
+let callElapsed = 0;
+let callTimerHandle = null;
+let callAudioContext = null;
+let callStreams = [];
+
+async function startCallRecording() {
+  const cfg = await window.gluber.getConfig();
+  if (!cfg.assemblyaiApiKey) {
+    alert('Add an AssemblyAI API key in ⚙ settings first to record full calls.');
+    return;
+  }
+
+  let micStream, systemStream;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    alert('Microphone access was denied.');
+    return;
+  }
+  try {
+    systemStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+  } catch (e) {
+    micStream.getTracks().forEach(t => t.stop());
+    alert('System audio capture was denied or unavailable. On macOS this needs macOS 13+ and Screen Recording permission in System Settings.');
+    return;
+  }
+
+  callStreams = [micStream, systemStream];
+  callAudioContext = new AudioContext();
+  const destination = callAudioContext.createMediaStreamDestination();
+
+  const micSource = callAudioContext.createMediaStreamSource(micStream);
+  micSource.connect(destination);
+
+  if (systemStream.getAudioTracks().length > 0) {
+    const sysSource = callAudioContext.createMediaStreamSource(systemStream);
+    sysSource.connect(destination);
+  }
+  // Discard video — we only need the audio tracks from the display capture
+  systemStream.getVideoTracks().forEach(t => t.stop());
+
+  callChunks = [];
+  callMediaRecorder = new MediaRecorder(destination.stream, { mimeType: 'audio/webm;codecs=opus' });
+  callMediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) callChunks.push(e.data); };
+  callMediaRecorder.start();
+
+  callElapsed = 0;
+  els.callRecTimer.textContent = '0:00';
+  showView('call-recording');
+
+  callTimerHandle = setInterval(() => {
+    callElapsed += 1;
+    els.callRecTimer.textContent = fmtDur(callElapsed);
+  }, 1000);
+}
+
+async function stopCallRecording() {
+  if (callTimerHandle) { clearInterval(callTimerHandle); callTimerHandle = null; }
+  if (!callMediaRecorder) { showView('list'); return; }
+
+  const stopped = new Promise(resolve => { callMediaRecorder.onstop = resolve; });
+  callMediaRecorder.stop();
+  await stopped;
+
+  callStreams.forEach(s => s.getTracks().forEach(t => t.stop()));
+  if (callAudioContext) { callAudioContext.close(); callAudioContext = null; }
+
+  if (callChunks.length === 0) {
+    showView('list');
+    return;
+  }
+
+  showView('processing');
+  els.processingStatus.textContent = 'Uploading audio…';
+
+  const blob = new Blob(callChunks, { type: 'audio/webm' });
+  const arrayBuffer = await blob.arrayBuffer();
+
+  const res = await window.gluber.transcribeCall(arrayBuffer);
+
+  if (res.error) {
+    showView('list');
+    await loadNotes();
+    alert(res.error === 'no-api-key'
+      ? 'Add an AssemblyAI API key in settings.'
+      : `Transcription failed: ${res.detail || res.error}`);
+    return;
+  }
+
+  const note = {
+    id: uid(),
+    createdAt: Date.now(),
+    duration: callElapsed,
+    transcript: res.result.transcript,
+    title: 'Untitled call recording',
+    bullets: [],
+    actionItems: [],
+    summaryStatus: 'pending'
+  };
+  await window.gluber.saveNote(note);
+  await loadNotes();
+  openDetail(note.id);
+
+  const sumRes = await window.gluber.summarize(note.transcript);
+  let finalNote;
+  if (sumRes.error) {
+    finalNote = { ...note, summaryStatus: sumRes.error === 'no-api-key' ? 'failed' : 'failed' };
+  } else {
+    finalNote = {
+      ...note,
+      title: sumRes.result.title || 'Untitled call recording',
+      bullets: sumRes.result.bullets || [],
+      actionItems: sumRes.result.actionItems || [],
+      summaryStatus: 'done'
+    };
+  }
+  await window.gluber.saveNote(finalNote);
+  await loadNotes();
+  if (currentDetailId === finalNote.id) openDetail(finalNote.id);
+}
+
+window.gluber.onCallTranscribeProgress((data) => {
+  const labels = { queued: 'Waiting in queue…', processing: 'Transcribing speakers…' };
+  els.processingStatus.textContent = labels[data.status] || 'Processing…';
+});
+
+els.recordCallBtn.addEventListener('click', startCallRecording);
+els.stopCallBtn.addEventListener('click', stopCallRecording);
+
 // ---------- Wiring ----------
 els.recordBtn.addEventListener('click', startRecording);
 els.stopBtn.addEventListener('click', stopRecording);
@@ -370,8 +514,13 @@ els.settingsBtn.addEventListener('click', () => {
 
 els.saveKeyBtn.addEventListener('click', async () => {
   const key = els.apiKeyInput.value.trim();
-  await window.gluber.setConfig({ anthropicApiKey: key });
+  const assemblyKey = els.assemblyaiKeyInput.value.trim();
+  const updates = {};
+  if (key) updates.anthropicApiKey = key;
+  if (assemblyKey) updates.assemblyaiApiKey = assemblyKey;
+  await window.gluber.setConfig(updates);
   els.apiKeyInput.value = '';
+  els.assemblyaiKeyInput.value = '';
   els.settingsPanel.classList.add('hidden');
 });
 

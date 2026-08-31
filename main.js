@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, systemPreferences, globalShortcut, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, systemPreferences, globalShortcut, dialog, clipboard, session, desktopCapturer } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -67,6 +67,19 @@ app.whenReady().then(async () => {
     }
   }
   createWindow();
+
+  // ---------- System audio (loopback) support for "Record full call" ----------
+  // Lets the renderer call getDisplayMedia({ audio: true }) to capture system audio
+  // (other call participants) alongside the mic, without showing OS screen-share picker.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen'] });
+      callback({ video: sources[0], audio: 'loopback' });
+    } catch (e) {
+      console.error('Failed to set up loopback audio:', e);
+      callback({});
+    }
+  }, { useSystemPicker: false });
 
   // ---------- Auto-update ----------
   // Checks GitHub Releases for a newer version, downloads in the background,
@@ -195,6 +208,73 @@ ipcMain.handle('config:get', () => readConfig());
 ipcMain.handle('config:set', (_evt, cfg) => {
   writeConfig({ ...readConfig(), ...cfg });
   return true;
+});
+
+// ---------- IPC: full-call transcription via AssemblyAI (speaker labels) ----------
+// Renderer records mic + system audio together, sends the raw bytes here.
+// Main process holds the API key and does upload -> submit -> poll -> return.
+ipcMain.handle('call:transcribe', async (_evt, audioBuffer) => {
+  const cfg = readConfig();
+  if (!cfg.assemblyaiApiKey) {
+    return { error: 'no-api-key' };
+  }
+  try {
+    // 1. Upload the audio file
+    const uploadRes = await fetch('https://api.assemblyai.com/v2/upload', {
+      method: 'POST',
+      headers: { 'authorization': cfg.assemblyaiApiKey },
+      body: Buffer.from(audioBuffer)
+    });
+    if (!uploadRes.ok) {
+      const body = await uploadRes.text();
+      return { error: 'upload-error', detail: `${uploadRes.status}: ${body.slice(0, 200)}` };
+    }
+    const { upload_url } = await uploadRes.json();
+
+    // 2. Submit the transcription job with speaker labels enabled
+    const submitRes = await fetch('https://api.assemblyai.com/v2/transcript', {
+      method: 'POST',
+      headers: {
+        'authorization': cfg.assemblyaiApiKey,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ audio_url: upload_url, speaker_labels: true })
+    });
+    if (!submitRes.ok) {
+      const body = await submitRes.text();
+      return { error: 'submit-error', detail: `${submitRes.status}: ${body.slice(0, 200)}` };
+    }
+    const { id } = await submitRes.json();
+
+    // 3. Poll until the job completes (typically takes roughly as long as the audio itself)
+    const pollUrl = `https://api.assemblyai.com/v2/transcript/${id}`;
+    const maxAttempts = 180; // ~15 minutes at 5s intervals, generous ceiling for long calls
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      await new Promise(r => setTimeout(r, 5000));
+      const pollRes = await fetch(pollUrl, { headers: { 'authorization': cfg.assemblyaiApiKey } });
+      if (!pollRes.ok) continue;
+      const data = await pollRes.json();
+
+      if (mainWindow) {
+        mainWindow.webContents.send('call:transcribe-progress', { status: data.status });
+      }
+
+      if (data.status === 'completed') {
+        let formatted = data.text || '';
+        if (data.utterances && data.utterances.length) {
+          formatted = data.utterances.map(u => `Speaker ${u.speaker}: ${u.text}`).join('\n\n');
+        }
+        return { result: { transcript: formatted } };
+      }
+      if (data.status === 'error') {
+        return { error: 'transcription-error', detail: data.error || 'Unknown transcription error' };
+      }
+      // else status is 'queued' or 'processing' — keep polling
+    }
+    return { error: 'timeout', detail: 'Transcription took too long and timed out.' };
+  } catch (e) {
+    return { error: 'network-error', detail: String(e) };
+  }
 });
 
 // ---------- IPC: summarization (main process holds the API key) ----------

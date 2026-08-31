@@ -25,12 +25,15 @@
     <div id="settings-panel" class="hidden">
       <div class="settings-label">Anthropic API key (for summaries)</div>
       <input id="api-key-input" type="password" placeholder="sk-ant-..." />
+      <div class="settings-label" style="margin-top:10px;">AssemblyAI API key (for full-call transcripts)</div>
+      <input id="assemblyai-key-input" type="password" placeholder="AssemblyAI key..." />
       <button id="save-key-btn" class="primary-btn small">Save</button>
-      <div class="settings-hint">Stored locally in your user data folder. Get a key at console.anthropic.com</div>
+      <div class="settings-hint">Stored locally in your user data folder. Anthropic: console.anthropic.com · AssemblyAI: assemblyai.com</div>
     </div>
 
     <div id="view-list" class="view">
       <button id="record-btn" class="primary-btn">🎙 Record <span class="hotkey-hint">Ctrl+Shift+R</span></button>
+      <button id="record-call-btn" class="secondary-btn full-width">🎧 Record full call (hear others)</button>
       <input id="search-input" type="text" placeholder="Search notes…" />
       <div id="notes-list"></div>
     </div>
@@ -42,6 +45,21 @@
       </div>
       <div id="rec-transcript" class="transcript-box">Listening…</div>
       <button id="stop-btn" class="stop-btn">■ Stop & save</button>
+    </div>
+
+    <div id="view-call-recording" class="view hidden">
+      <div id="rec-indicator">
+        <div id="rec-dot"></div>
+        <span id="call-rec-timer">0:00</span>
+      </div>
+      <div class="empty-state" style="padding:20px 8px;">🎧 Recording mic + call audio…<br/><span style="font-size:11px;">Transcript will appear after you stop.</span></div>
+      <button id="stop-call-btn" class="stop-btn">■ Stop & transcribe</button>
+    </div>
+
+    <div id="view-processing" class="view hidden">
+      <div class="empty-state" style="padding:30px 8px;">
+        <div id="processing-status">Uploading audio…</div>
+      </div>
     </div>
 
     <div id="view-detail" class="view hidden">

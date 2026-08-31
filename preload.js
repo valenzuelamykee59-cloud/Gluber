@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('gluber', {
   copyToClipboard: (text) => ipcRenderer.invoke('clipboard:write', text),
   exportNote: (note) => ipcRenderer.invoke('notes:export', note),
 
+  transcribeCall: (audioBuffer) => ipcRenderer.invoke('call:transcribe', audioBuffer),
+  onCallTranscribeProgress: (callback) => ipcRenderer.on('call:transcribe-progress', (_evt, data) => callback(data)),
+
   onToggleRecordHotkey: (callback) => ipcRenderer.on('hotkey:toggle-record', callback),
 
   onUpdateStatus: (callback) => ipcRenderer.on('update:status', (_evt, data) => callback(data)),

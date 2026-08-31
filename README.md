@@ -13,11 +13,22 @@ Requires Node.js 18+ and works on macOS, Windows, and Linux (Electron/Chromium).
 
 ## Using it
 
-- **🎙 Record** starts live transcription using your microphone. It only captures what your mic picks up — not other apps' system audio.
-- **■ Stop & save** finalizes the note, saves it locally, and (if you've added an API key) generates a title, key points, and action items.
+- **🎙 Record** starts live transcription using your microphone only (mic-only, live on-screen). No API key needed — uses Chromium's built-in speech recognition.
+- **🎧 Record full call (hear others)** captures your mic *and* system audio (other call participants) together, then transcribes with speaker labels ("Speaker A:", "Speaker B:") after you stop. This needs an AssemblyAI API key and processes after the call ends rather than live, since browser speech recognition can't do this.
+- **■ Stop & save** / **■ Stop & transcribe** finalizes the note and (if a key is set) generates a title, key points, and action items.
 - **📌** toggles whether the window stays on top of other apps.
-- **⚙** opens settings, where you paste an Anthropic API key (from console.anthropic.com) to enable summaries. Without a key, recordings still save with the full transcript — just no auto-summary.
+- **⚙** opens settings, where you add your Anthropic key (for summaries) and AssemblyAI key (for full-call transcripts with speaker labels).
+- **Ctrl+Shift+R** (Cmd on Mac) toggles the mic-only recording from anywhere, even while another app is focused.
+- Search notes, rename titles, copy or export any note to Markdown from its detail view.
 - Drag the title bar to reposition the widget anywhere on screen.
+
+### System audio capture — what to know
+
+- On **Windows**, system audio (loopback) capture works out of the box.
+- On **macOS**, this requires macOS 13+ and the app needs Screen Recording permission (System Settings → Privacy & Security → Screen Recording) — macOS ties audio loopback to screen-capture permission even though no video is saved.
+- On **Linux**, system audio loopback support varies by desktop environment and may not work.
+- This captures whatever your system is playing (e.g. the other side of a Zoom/Meet call), not a live on-screen transcript — processing happens after you stop.
+
 
 ## Where your data lives
 
