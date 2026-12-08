@@ -19,7 +19,9 @@ Requires Node.js 18+ and works on macOS, Windows, and Linux (Electron/Chromium).
 - **📌** toggles whether the window stays on top of other apps.
 - **⚙** opens settings, where you add your Anthropic key (for summaries) and AssemblyAI key (for full-call transcripts with speaker labels).
 - **Ctrl+Shift+R** (Cmd on Mac) toggles the mic-only recording from anywhere, even while another app is focused.
-- Search notes, rename titles, copy or export any note to Markdown from its detail view.
+- Search notes, rename titles, copy or export any note to Markdown from its detail view. Failed summaries can be retried after adding or fixing your Anthropic API key.
+- Use **Export all notes backup** to save a portable JSON backup of your notes. Deleting a note asks for confirmation.
+- Settings show whether each API key is configured; entering a new key replaces it, while leaving its field blank clears it.
 - Drag the title bar to reposition the widget anywhere on screen.
 
 ### System audio capture — what to know
@@ -32,7 +34,7 @@ Requires Node.js 18+ and works on macOS, Windows, and Linux (Electron/Chromium).
 
 ## Where your data lives
 
-Notes and your API key are stored locally on your machine (Electron's `userData` folder — e.g. `~/Library/Application Support/Gluber` on macOS, `%APPDATA%/Gluber` on Windows). Nothing is sent anywhere except the transcript text sent to Anthropic's API when generating a summary.
+Notes and your API keys are stored locally on your machine (Electron's `userData` folder — e.g. `~/Library/Application Support/Gluber` on macOS, `%APPDATA%/Gluber` on Windows). When you use cloud features, transcripts are sent to Anthropic for summaries and full-call audio is sent to AssemblyAI for transcription. The all-notes backup is written only to the location you choose.
 
 ## Building an installer
 

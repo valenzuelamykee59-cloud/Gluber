@@ -5,6 +5,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node --test",
     "dist": "electron-builder",
     "publish": "electron-builder --publish always"
   },
@@ -22,6 +23,7 @@
     "productName": "Gluber",
     "files": [
       "main.js",
+      "app-helpers.js",
       "preload.js",
       "renderer/**/*"
     ],

@@ -24,9 +24,11 @@
 
     <div id="settings-panel" class="hidden">
       <div class="settings-label">Anthropic API key (for summaries)</div>
-      <input id="api-key-input" type="password" placeholder="sk-ant-..." />
+      <input id="api-key-input" type="password" placeholder="Enter key or leave blank to clear" />
+      <div id="anthropic-key-status" class="key-status">Not configured</div>
       <div class="settings-label" style="margin-top:10px;">AssemblyAI API key (for full-call transcripts)</div>
-      <input id="assemblyai-key-input" type="password" placeholder="AssemblyAI key..." />
+      <input id="assemblyai-key-input" type="password" placeholder="Enter key or leave blank to clear" />
+      <div id="assemblyai-key-status" class="key-status">Not configured</div>
       <button id="save-key-btn" class="primary-btn small">Save</button>
       <div class="settings-hint">Stored locally in your user data folder. Anthropic: console.anthropic.com · AssemblyAI: assemblyai.com</div>
     </div>
@@ -34,6 +36,7 @@
     <div id="view-list" class="view">
       <button id="record-btn" class="primary-btn">🎙 Record <span class="hotkey-hint">Ctrl+Shift+R</span></button>
       <button id="record-call-btn" class="secondary-btn full-width">🎧 Record full call (hear others)</button>
+      <button id="backup-notes-btn" class="secondary-btn full-width">⬇ Export all notes backup</button>
       <input id="search-input" type="text" placeholder="Search notes…" />
       <div id="notes-list"></div>
     </div>
@@ -70,6 +73,7 @@
         <button id="edit-title-btn" class="icon-btn" title="Rename">✎</button>
       </div>
       <div id="detail-status"></div>
+      <button id="retry-summary-btn" class="secondary-btn hidden">Retry summary</button>
       <div id="detail-bullets"></div>
       <div id="detail-actions"></div>
       <div id="detail-toolbar">

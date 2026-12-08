@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('gluber', {
   listNotes: () => ipcRenderer.invoke('notes:list'),
   saveNote: (note) => ipcRenderer.invoke('notes:save', note),
   deleteNote: (id) => ipcRenderer.invoke('notes:delete', id),
+  exportAllNotes: () => ipcRenderer.invoke('notes:export-all'),
 
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (cfg) => ipcRenderer.invoke('config:set', cfg),

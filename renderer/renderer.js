@@ -35,7 +35,6 @@ const els = {
   stopCallBtn: document.getElementById('stop-call-btn'),
   processingStatus: document.getElementById('processing-status'),
 
-  apiKeyInput: document.getElementById('api-key-input'),
   assemblyaiKeyInput: document.getElementById('assemblyai-key-input'),
 
   recTimer: document.getElementById('rec-timer'),
@@ -47,11 +46,15 @@ const els = {
   detailTitleInput: document.getElementById('detail-title-input'),
   editTitleBtn: document.getElementById('edit-title-btn'),
   detailStatus: document.getElementById('detail-status'),
+  retrySummaryBtn: document.getElementById('retry-summary-btn'),
   detailBullets: document.getElementById('detail-bullets'),
   detailActions: document.getElementById('detail-actions'),
   detailTranscript: document.getElementById('detail-transcript'),
   copyBtn: document.getElementById('copy-btn'),
-  exportBtn: document.getElementById('export-btn')
+  exportBtn: document.getElementById('export-btn'),
+  backupNotesBtn: document.getElementById('backup-notes-btn'),
+  anthropicKeyStatus: document.getElementById('anthropic-key-status'),
+  assemblyaiKeyStatus: document.getElementById('assemblyai-key-status')
 };
 
 let pinned = true;
@@ -63,6 +66,7 @@ let elapsed = 0;
 let timerHandle = null;
 let searchQuery = '';
 let currentDetailId = null;
+let cancelTitleEdit = false;
 
 function showView(name) {
   els.viewList.classList.toggle('hidden', name !== 'list');
@@ -110,8 +114,13 @@ function renderNotesList() {
     });
     row.querySelector('.note-delete').addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (!confirm(`Delete "${note.title || 'Untitled recording'}"? This cannot be undone.`)) return;
       await window.gluber.deleteNote(note.id);
       await loadNotes();
+      if (currentDetailId === note.id) {
+        currentDetailId = null;
+        showView('list');
+      }
     });
     els.notesList.appendChild(row);
   }
@@ -132,8 +141,11 @@ function openDetail(id) {
   els.detailMeta.textContent = `${fmtTime(note.createdAt)} · ${fmtDur(note.duration)}`;
   els.detailTitle.textContent = note.title;
   els.detailStatus.textContent = note.summaryStatus === 'pending' ? 'Summarizing…' :
-    note.summaryStatus === 'failed' ? 'Summary unavailable — see transcript below.' : '';
+    note.summaryStatus === 'failed' ? (note.summaryError || 'Summary unavailable — see transcript below.') : '';
   els.detailStatus.style.color = note.summaryStatus === 'failed' ? '#E0A0A0' : '#5EEAD4';
+  els.retrySummaryBtn.classList.toggle('hidden', note.summaryStatus !== 'failed');
+  els.retrySummaryBtn.disabled = false;
+  els.retrySummaryBtn.textContent = 'Retry summary';
 
   els.detailBullets.innerHTML = (note.bullets && note.bullets.length)
     ? '<div class="section-label">Key points</div><ul>' + note.bullets.map(b => `<li>${escapeHtml(b)}</li>`).join('') + '</ul>'
@@ -146,8 +158,49 @@ function openDetail(id) {
   showView('detail');
 }
 
+async function summarizeNote(note) {
+  const pendingNote = { ...note, summaryStatus: 'pending', summaryError: '' };
+  await window.gluber.saveNote(pendingNote);
+  notes = notes.map(item => item.id === pendingNote.id ? pendingNote : item);
+  renderNotesList();
+  if (currentDetailId === pendingNote.id) openDetail(pendingNote.id);
+
+  let response;
+  try {
+    response = await window.gluber.summarize(pendingNote.transcript);
+  } catch (error) {
+    console.error('Summary request failed:', error);
+    response = { error: 'request-failed' };
+  }
+
+  const updatedNote = response.error
+    ? {
+      ...pendingNote,
+      summaryStatus: 'failed',
+      summaryError: response.error === 'no-api-key'
+        ? 'Add an Anthropic API key in Settings, then retry.'
+        : 'Summary unavailable. Check your connection or API key, then retry.'
+    }
+    : {
+      ...pendingNote,
+      title: response.result.title || pendingNote.title,
+      bullets: response.result.bullets || [],
+      actionItems: response.result.actionItems || [],
+      summaryStatus: 'done',
+      summaryError: ''
+    };
+
+  await window.gluber.saveNote(updatedNote);
+  await loadNotes();
+  if (currentDetailId === updatedNote.id) openDetail(updatedNote.id);
+}
+
 // ---------- Recording ----------
 function startRecording() {
+  if (callMediaRecorder) {
+    alert('Stop full-call recording before starting mic-only recording.');
+    return;
+  }
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     alert('Speech recognition is not available in this build.');
@@ -187,7 +240,15 @@ function startRecording() {
   };
 
   recognizing = true;
-  recognition.start();
+  try {
+    recognition.start();
+  } catch (e) {
+    recognizing = false;
+    console.error('Failed to start speech recognition:', e);
+    alert('Speech recognition could not start. Check your microphone and browser permissions.');
+    showView('list');
+    return;
+  }
 
   timerHandle = setInterval(() => {
     elapsed += 1;
@@ -227,29 +288,7 @@ async function stopRecording() {
   await window.gluber.saveNote(note);
   await loadNotes();
   openDetail(note.id);
-
-  const res = await window.gluber.summarize(transcript);
-  let finalNote;
-  if (res.error === 'no-api-key') {
-    finalNote = { ...note, summaryStatus: 'failed' };
-    els.detailStatus.textContent = 'Add an API key in ⚙ settings to enable summaries.';
-    els.detailStatus.style.color = '#E0A0A0';
-  } else if (res.error) {
-    finalNote = { ...note, summaryStatus: 'failed' };
-  } else {
-    finalNote = {
-      ...note,
-      title: res.result.title || 'Untitled recording',
-      bullets: res.result.bullets || [],
-      actionItems: res.result.actionItems || [],
-      summaryStatus: 'done'
-    };
-  }
-  await window.gluber.saveNote(finalNote);
-  await loadNotes();
-  if (document.getElementById('view-detail') && !els.viewDetail.classList.contains('hidden')) {
-    openDetail(finalNote.id);
-  }
+  await summarizeNote(note);
 }
 
 // ---------- Full call recording (mic + system audio, speaker-labeled) ----------
@@ -261,8 +300,12 @@ let callAudioContext = null;
 let callStreams = [];
 
 async function startCallRecording() {
+  if (recognizing) {
+    alert('Stop mic-only recording before starting full-call recording.');
+    return;
+  }
   const cfg = await window.gluber.getConfig();
-  if (!cfg.assemblyaiApiKey) {
+  if (!cfg.assemblyaiConfigured) {
     alert('Add an AssemblyAI API key in ⚙ settings first to record full calls.');
     return;
   }
@@ -297,7 +340,21 @@ async function startCallRecording() {
   systemStream.getVideoTracks().forEach(t => t.stop());
 
   callChunks = [];
-  callMediaRecorder = new MediaRecorder(destination.stream, { mimeType: 'audio/webm;codecs=opus' });
+  const preferredMimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+    .find(type => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(type));
+  try {
+    callMediaRecorder = preferredMimeType
+      ? new MediaRecorder(destination.stream, { mimeType: preferredMimeType })
+      : new MediaRecorder(destination.stream);
+  } catch (e) {
+    callStreams.forEach(s => s.getTracks().forEach(t => t.stop()));
+    callAudioContext.close();
+    callAudioContext = null;
+    callStreams = [];
+    alert(`Audio recording could not start: ${e.message || e}`);
+    showView('list');
+    return;
+  }
   callMediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) callChunks.push(e.data); };
   callMediaRecorder.start();
 
@@ -315,9 +372,12 @@ async function stopCallRecording() {
   if (callTimerHandle) { clearInterval(callTimerHandle); callTimerHandle = null; }
   if (!callMediaRecorder) { showView('list'); return; }
 
-  const stopped = new Promise(resolve => { callMediaRecorder.onstop = resolve; });
-  callMediaRecorder.stop();
+  const recorder = callMediaRecorder;
+  const stopped = new Promise(resolve => { recorder.onstop = resolve; });
+  if (recorder.state !== 'inactive') recorder.stop();
+  else recorder.onstop();
   await stopped;
+  callMediaRecorder = null;
 
   callStreams.forEach(s => s.getTracks().forEach(t => t.stop()));
   if (callAudioContext) { callAudioContext.close(); callAudioContext = null; }
@@ -357,23 +417,7 @@ async function stopCallRecording() {
   await window.gluber.saveNote(note);
   await loadNotes();
   openDetail(note.id);
-
-  const sumRes = await window.gluber.summarize(note.transcript);
-  let finalNote;
-  if (sumRes.error) {
-    finalNote = { ...note, summaryStatus: sumRes.error === 'no-api-key' ? 'failed' : 'failed' };
-  } else {
-    finalNote = {
-      ...note,
-      title: sumRes.result.title || 'Untitled call recording',
-      bullets: sumRes.result.bullets || [],
-      actionItems: sumRes.result.actionItems || [],
-      summaryStatus: 'done'
-    };
-  }
-  await window.gluber.saveNote(finalNote);
-  await loadNotes();
-  if (currentDetailId === finalNote.id) openDetail(finalNote.id);
+  await summarizeNote(note);
 }
 
 window.gluber.onCallTranscribeProgress((data) => {
@@ -398,6 +442,7 @@ els.searchInput.addEventListener('input', (e) => {
 els.editTitleBtn.addEventListener('click', () => {
   const note = notes.find(n => n.id === currentDetailId);
   if (!note) return;
+  cancelTitleEdit = false;
   els.detailTitleInput.value = note.title;
   els.detailTitle.classList.add('hidden');
   els.detailTitleInput.classList.remove('hidden');
@@ -406,6 +451,10 @@ els.editTitleBtn.addEventListener('click', () => {
 });
 
 async function commitTitleEdit() {
+  if (cancelTitleEdit) {
+    cancelTitleEdit = false;
+    return;
+  }
   const note = notes.find(n => n.id === currentDetailId);
   if (!note) return;
   const newTitle = els.detailTitleInput.value.trim();
@@ -423,8 +472,10 @@ els.detailTitleInput.addEventListener('blur', commitTitleEdit);
 els.detailTitleInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') els.detailTitleInput.blur();
   if (e.key === 'Escape') {
+    cancelTitleEdit = true;
     els.detailTitleInput.classList.add('hidden');
     els.detailTitle.classList.remove('hidden');
+    els.detailTitleInput.blur();
   }
 });
 
@@ -466,10 +517,28 @@ els.exportBtn.addEventListener('click', async () => {
   }
 });
 
+els.backupNotesBtn.addEventListener('click', async () => {
+  const result = await window.gluber.exportAllNotes();
+  if (result.canceled) return;
+  const originalText = els.backupNotesBtn.textContent;
+  els.backupNotesBtn.textContent = `✓ Exported ${result.count} notes`;
+  setTimeout(() => { els.backupNotesBtn.textContent = originalText; }, 2000);
+});
+
+els.retrySummaryBtn.addEventListener('click', async () => {
+  const note = notes.find(item => item.id === currentDetailId);
+  if (!note || note.summaryStatus === 'pending') return;
+  els.retrySummaryBtn.disabled = true;
+  els.retrySummaryBtn.textContent = 'Retrying…';
+  await summarizeNote(note);
+});
+
 // Global hotkey: toggle recording from anywhere
 window.gluber.onToggleRecordHotkey(() => {
   if (recognizing) {
     stopRecording();
+  } else if (callMediaRecorder) {
+    stopCallRecording();
   } else if (els.viewRecording.classList.contains('hidden') === false) {
     // already mid-transition, ignore
   } else {
@@ -510,18 +579,26 @@ els.pinBtn.addEventListener('click', async () => {
 
 els.settingsBtn.addEventListener('click', () => {
   els.settingsPanel.classList.toggle('hidden');
+  refreshKeyStatus();
 });
 
+async function refreshKeyStatus() {
+  const config = await window.gluber.getConfig();
+  els.anthropicKeyStatus.textContent = config.anthropicConfigured ? 'Configured' : 'Not configured';
+  els.anthropicKeyStatus.classList.toggle('configured', config.anthropicConfigured);
+  els.assemblyaiKeyStatus.textContent = config.assemblyaiConfigured ? 'Configured' : 'Not configured';
+  els.assemblyaiKeyStatus.classList.toggle('configured', config.assemblyaiConfigured);
+}
+
 els.saveKeyBtn.addEventListener('click', async () => {
-  const key = els.apiKeyInput.value.trim();
-  const assemblyKey = els.assemblyaiKeyInput.value.trim();
-  const updates = {};
-  if (key) updates.anthropicApiKey = key;
-  if (assemblyKey) updates.assemblyaiApiKey = assemblyKey;
-  await window.gluber.setConfig(updates);
+  await window.gluber.setConfig({
+    anthropicApiKey: els.apiKeyInput.value,
+    assemblyaiApiKey: els.assemblyaiKeyInput.value
+  });
   els.apiKeyInput.value = '';
   els.assemblyaiKeyInput.value = '';
   els.settingsPanel.classList.add('hidden');
+  await refreshKeyStatus();
 });
 
 els.minimizeBtn.addEventListener('click', () => window.gluber.minimize());
@@ -535,3 +612,4 @@ document.getElementById('app-name').addEventListener('dblclick', () => {
 });
 
 loadNotes();
+refreshKeyStatus();

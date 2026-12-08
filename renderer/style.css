@@ -276,7 +276,14 @@ body {
   color: #8A8F9C;
   margin-bottom: 6px;
 }
-#api-key-input {
+.key-status {
+  font-size: 10px;
+  color: #5A5F6C;
+  margin: -2px 0 2px;
+}
+.key-status.configured { color: #5EEAD4; }
+#api-key-input,
+#assemblyai-key-input {
   background: #12141A;
   border: 1px solid #2A2E38;
   border-radius: 6px;

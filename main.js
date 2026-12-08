@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, screen, systemPreferences, globalShortcut, 
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
+const { createBackup, isValidNoteId, parseNotes, parseSummary } = require('./app-helpers');
 
 const userDataDir = () => app.getPath('userData');
 const notesDir = () => {
@@ -13,14 +14,20 @@ const configPath = () => path.join(userDataDir(), 'config.json');
 
 function readConfig() {
   try {
-    return JSON.parse(fs.readFileSync(configPath(), 'utf-8'));
+    const parsed = JSON.parse(fs.readFileSync(configPath(), 'utf-8'));
+    return parsed && typeof parsed === 'object'
+      ? { anthropicApiKey: '', assemblyaiApiKey: '', ...parsed }
+      : { anthropicApiKey: '', assemblyaiApiKey: '' };
   } catch (e) {
-    return { anthropicApiKey: '' };
+    return { anthropicApiKey: '', assemblyaiApiKey: '' };
   }
 }
 
 function writeConfig(cfg) {
-  fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2));
+  fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+  const tempPath = `${configPath()}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(cfg, null, 2));
+  fs.renameSync(tempPath, configPath());
 }
 
 let mainWindow;
@@ -145,20 +152,28 @@ ipcMain.handle('window:toggle-pin', (_evt, pinned) => {
 });
 
 // ---------- IPC: notes persistence ----------
-ipcMain.handle('notes:list', () => {
+function readNotes() {
   const dir = notesDir();
-  const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
-  const notes = files.map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')));
-  notes.sort((a, b) => b.createdAt - a.createdAt);
-  return notes;
-});
+  const files = fs.readdirSync(dir)
+    .filter(f => f.endsWith('.json'))
+    .map(name => ({ name, content: fs.readFileSync(path.join(dir, name), 'utf-8') }));
+  return parseNotes(files);
+}
+
+ipcMain.handle('notes:list', () => readNotes());
 
 ipcMain.handle('notes:save', (_evt, note) => {
+  if (!note || typeof note !== 'object' || !isValidNoteId(note.id)) {
+    throw new Error('Invalid note');
+  }
   fs.writeFileSync(path.join(notesDir(), `${note.id}.json`), JSON.stringify(note, null, 2));
   return true;
 });
 
 ipcMain.handle('notes:delete', (_evt, id) => {
+  if (!isValidNoteId(id)) {
+    throw new Error('Invalid note id');
+  }
   const p = path.join(notesDir(), `${id}.json`);
   if (fs.existsSync(p)) fs.unlinkSync(p);
   return true;
@@ -172,6 +187,7 @@ ipcMain.handle('clipboard:write', (_evt, text) => {
 
 // ---------- IPC: export to markdown ----------
 ipcMain.handle('notes:export', async (_evt, note) => {
+  if (!note || typeof note !== 'object') return { canceled: true };
   const defaultName = (note.title || 'note').replace(/[\\/:*?"<>|]/g, '').slice(0, 60) + '.md';
   const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
     title: 'Export note as Markdown',
@@ -181,9 +197,10 @@ ipcMain.handle('notes:export', async (_evt, note) => {
   if (canceled || !filePath) return { canceled: true };
 
   const lines = [];
-  lines.push(`# ${note.title}`);
+  lines.push(`# ${note.title || 'Untitled recording'}`);
   lines.push('');
-  lines.push(`_${new Date(note.createdAt).toLocaleString()} · ${Math.floor(note.duration / 60)}:${(note.duration % 60).toString().padStart(2, '0')}_`);
+  const duration = Number.isFinite(note.duration) ? Math.max(0, note.duration) : 0;
+  lines.push(`_${new Date(note.createdAt).toLocaleString()} · ${Math.floor(duration / 60)}:${(duration % 60).toString().padStart(2, '0')}_`);
   lines.push('');
   if (note.bullets && note.bullets.length) {
     lines.push('## Key points');
@@ -199,14 +216,37 @@ ipcMain.handle('notes:export', async (_evt, note) => {
   lines.push('');
   lines.push(note.transcript);
 
-  fs.writeFileSync(filePath, lines.join('\n'));
+  fs.writeFileSync(filePath, lines.join('\n'), 'utf-8');
   return { canceled: false, filePath };
 });
 
+ipcMain.handle('notes:export-all', async () => {
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    title: 'Back up all Gluber notes',
+    defaultPath: `gluber-notes-${new Date().toISOString().slice(0, 10)}.json`,
+    filters: [{ name: 'JSON backup', extensions: ['json'] }]
+  });
+  if (canceled || !filePath) return { canceled: true };
+
+  const backup = createBackup(readNotes());
+  fs.writeFileSync(filePath, JSON.stringify(backup, null, 2), 'utf-8');
+  return { canceled: false, filePath, count: backup.notes.length };
+});
+
 // ---------- IPC: config (API key) ----------
-ipcMain.handle('config:get', () => readConfig());
+ipcMain.handle('config:get', () => {
+  const cfg = readConfig();
+  return {
+    anthropicConfigured: Boolean(cfg.anthropicApiKey),
+    assemblyaiConfigured: Boolean(cfg.assemblyaiApiKey)
+  };
+});
 ipcMain.handle('config:set', (_evt, cfg) => {
-  writeConfig({ ...readConfig(), ...cfg });
+  if (!cfg || typeof cfg !== 'object') throw new Error('Invalid config');
+  const updates = {};
+  if (typeof cfg.anthropicApiKey === 'string') updates.anthropicApiKey = cfg.anthropicApiKey.trim();
+  if (typeof cfg.assemblyaiApiKey === 'string') updates.assemblyaiApiKey = cfg.assemblyaiApiKey.trim();
+  writeConfig({ ...readConfig(), ...updates });
   return true;
 });
 
@@ -283,6 +323,9 @@ ipcMain.handle('summarize', async (_evt, transcript) => {
   if (!cfg.anthropicApiKey) {
     return { error: 'no-api-key' };
   }
+  if (typeof transcript !== 'string' || !transcript.trim()) {
+    return { error: 'invalid-transcript' };
+  }
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -306,8 +349,15 @@ ipcMain.handle('summarize', async (_evt, transcript) => {
     }
     const data = await res.json();
     const text = (data.content || []).map(b => b.text || '').join('\n').trim();
-    const clean = text.replace(/```json|```/g, '').trim();
-    return { result: JSON.parse(clean) };
+    try {
+      const result = parseSummary(text);
+      return {
+        result
+      };
+    } catch (parseError) {
+      console.error('Failed to parse summary JSON:', parseError);
+      return { error: 'invalid-response', detail: 'The summary provider returned invalid JSON.' };
+    }
   } catch (e) {
     return { error: 'network-error', detail: String(e) };
   }
